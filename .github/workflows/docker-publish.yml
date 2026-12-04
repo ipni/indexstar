@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - 'main'
+      - 'metadata-parse-fixes'
     tags:
       - 'v*'
   workflow_run:
@@ -54,6 +55,7 @@ jobs:
           tags: |
             type=semver,pattern={{raw}}
             type=ref,event=branch
+            type=sha,format=long
             type=raw,value=${{ needs.prepare-checkout.outputs.ref }}
       - name: Build and push Docker image
         uses: docker/build-push-action@v7
