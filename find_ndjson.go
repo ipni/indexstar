@@ -32,6 +32,7 @@ type (
 		encCount                int64
 		bitswapTransportCount   int64
 		graphsyncTransportCount int64
+		aclTransportCount       int64
 		unknwonTransportCount   int64
 		invalidMetadataCount    int64
 		entriesByProvider       map[string]int64
@@ -100,6 +101,8 @@ func (rs *resultStats) observeProviderResult(result *model.ProviderResult) {
 			rs.bitswapTransportCount++
 		case multicodec.TransportGraphsyncFilecoinv1:
 			rs.graphsyncTransportCount++
+		case transportFilecoinPieceAcl:
+			rs.aclTransportCount++
 		default:
 			// In case new protocols are added to metadata.Default context and this
 			// switch is not updated count them as unknown.
@@ -130,6 +133,12 @@ func (rs *resultStats) reportMetrics(method string, detailedProvidersMetrics boo
 		metrics.FindResponse.
 			WithLabelValues(method, multicodec.TransportGraphsyncFilecoinv1.String()).
 			Add(float64(rs.graphsyncTransportCount))
+	}
+
+	if rs.aclTransportCount > 0 {
+		metrics.FindResponse.
+			WithLabelValues(method, transportFilecoinPieceAclName).
+			Add(float64(rs.aclTransportCount))
 	}
 
 	if rs.unknwonTransportCount > 0 {
