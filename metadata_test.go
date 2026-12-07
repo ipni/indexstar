@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/ipni/go-libipni/find/model"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"github.com/multiformats/go-multicodec"
 	"github.com/stretchr/testify/require"
 )
 
@@ -17,6 +19,7 @@ var (
 	mdBitswap = []byte{0x80, 0x12}
 	mdGateway = []byte{0xa0, 0x12, 0x00}
 	mdPiece   = []byte{0xb0, 0x12, 0x00}
+	mdACL     = []byte{0xa2, 0x12, 0x00}
 	// Graphsync metadata from TestStreamingFind: code followed by DAG-CBOR,
 	// with no length prefix.
 	mdGraphsync = mustBase64("kBKjaFBpZWNlQ0lE2CpYKAABgeIDkiAgRptffrqqNDd7gUDc3O0yFrSFUNuVqr/JLbTAvzSUCBRsVmVyaWZpZWREZWFs9W1GYXN0UmV0cmlldmFs9Q==")
@@ -34,6 +37,7 @@ const (
 	nameGraphsync           = "transport-graphsync-filecoinv1"
 	nameGateway             = "transport-ipfs-gateway-http"
 	namePiece               = "transport-filecoin-piece-http"
+	nameACL                 = "transport-filecoin-piece-acl"
 	nameUnregisteredEmpty   = "Code(2339)"
 	nameUnregisteredPayload = "Code(2368)"
 )
@@ -275,4 +279,172 @@ func (s *serverTestSuite) TestRoutingV1MaliciousMetadata() {
 	require.Len(t, lines, 2)
 	require.Contains(t, lines[0], bitswapProvider)
 	require.Contains(t, lines[1], httpProvider)
+}
+
+func TestProtocolName(t *testing.T) {
+	require.Equal(t, multicodec.Code(0x0922), transportFilecoinPieceAcl)
+	require.Equal(t, nameACL, protocolName(transportFilecoinPieceAcl))
+	require.Equal(t, nameGateway, protocolName(multicodec.TransportIpfsGatewayHttp))
+	require.Equal(t, nameBitswap, protocolName(multicodec.TransportBitswap))
+	// Without the internal name, go-multicodec v0.10.0 has no name for 0x0922.
+	// Once this fails, use the go-multicodec constant and name instead.
+	require.Equal(t, "Code(2338)", transportFilecoinPieceAcl.String())
+}
+
+func TestDrProvFromResultACL(t *testing.T) {
+	tests := []struct {
+		name          string
+		metadata      []byte
+		wantProtocols []string
+		wantMetadata  map[string][]byte
+	}{
+		{
+			name:          "acl alone",
+			metadata:      mdACL,
+			wantProtocols: []string{nameACL},
+			wantMetadata:  map[string][]byte{nameACL: mdACL},
+		},
+		{
+			name:          "acl with a payload",
+			metadata:      []byte{0xa2, 0x12, 0x03, 0x01, 0x02, 0x03},
+			wantProtocols: []string{nameACL},
+			wantMetadata:  map[string][]byte{nameACL: {0xa2, 0x12, 0x03, 0x01, 0x02, 0x03}},
+		},
+		{
+			name:          "gateway, acl and piece",
+			metadata:      concat(mdGateway, mdACL, mdPiece),
+			wantProtocols: []string{nameGateway, nameACL, namePiece},
+			wantMetadata:  map[string][]byte{nameGateway: mdGateway, nameACL: mdACL, namePiece: mdPiece},
+		},
+		{
+			name:          "acl after graphsync",
+			metadata:      concat(mdBitswap, mdGraphsync, mdACL),
+			wantProtocols: []string{nameBitswap, nameGraphsync, nameACL},
+			wantMetadata:  map[string][]byte{nameBitswap: mdBitswap, nameGraphsync: mdGraphsync, nameACL: mdACL},
+		},
+		{
+			name:          "unregistered code after acl keeps the numeric name",
+			metadata:      concat(mdACL, mdUnregistered),
+			wantProtocols: []string{nameACL, nameUnregisteredPayload},
+			wantMetadata:  map[string][]byte{nameACL: mdACL, nameUnregisteredPayload: mdUnregistered},
+		},
+		{
+			name:          "acl entry with a huge payload length keeps the valid one",
+			metadata:      concat(mdGateway, []byte{0xa2, 0x12, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x40}),
+			wantProtocols: []string{nameGateway},
+			wantMetadata:  map[string][]byte{nameGateway: mdGateway},
+		},
+		{
+			name:     "acl payload length one past the end gives no protocols",
+			metadata: []byte{0xa2, 0x12, 0x02, 0x01},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pid, err := peer.Decode(testProviderID)
+			require.NoError(t, err)
+			got := drProvFromResult(model.ProviderResult{
+				Metadata: tt.metadata,
+				Provider: &peer.AddrInfo{ID: pid},
+			})
+			require.Equal(t, tt.wantProtocols, got.Protocols)
+			require.Equal(t, tt.wantMetadata, got.Metadata)
+		})
+	}
+}
+
+func TestFilterProtocolsACL(t *testing.T) {
+	pid, err := peer.Decode(testProviderID)
+	require.NoError(t, err)
+	aclOnly := drProvFromResult(model.ProviderResult{Metadata: mdACL, Provider: &peer.AddrInfo{ID: pid}})
+	public := drProvFromResult(model.ProviderResult{Metadata: concat(mdGateway, mdPiece), Provider: &peer.AddrInfo{ID: pid}})
+	mixed := drProvFromResult(model.ProviderResult{Metadata: concat(mdGateway, mdACL, mdPiece), Provider: &peer.AddrInfo{ID: pid}})
+
+	tests := []struct {
+		filter                   string
+		wantACL, wantPub, wantMx bool
+	}{
+		{filter: "", wantACL: true, wantPub: true, wantMx: true},
+		{filter: nameACL, wantACL: true, wantPub: false, wantMx: true},
+		{filter: nameGateway, wantACL: false, wantPub: true, wantMx: true},
+		{filter: nameGateway + "," + nameACL, wantACL: true, wantPub: true, wantMx: true},
+	}
+	for _, tt := range tests {
+		t.Run("filter="+tt.filter, func(t *testing.T) {
+			q := url.Values{}
+			if tt.filter != "" {
+				q.Set(filterProtocols, tt.filter)
+			}
+			req := &http.Request{URL: &url.URL{RawQuery: q.Encode()}}
+			flt, err := getFilters(req)
+			require.NoError(t, err)
+			require.Equal(t, tt.wantACL, flt.apply(aclOnly), "acl only")
+			require.Equal(t, tt.wantPub, flt.apply(public), "public")
+			require.Equal(t, tt.wantMx, flt.apply(mixed), "public and acl")
+		})
+	}
+}
+
+func TestResultStatsCountsACL(t *testing.T) {
+	pid, err := peer.Decode(testProviderID)
+	require.NoError(t, err)
+	var rs resultStats
+	for _, md := range [][]byte{
+		mdACL,
+		concat(mdBitswap, mdACL, mdPiece),
+	} {
+		rs.observeProviderResult(&model.ProviderResult{Metadata: md, Provider: &peer.AddrInfo{ID: pid}})
+	}
+	require.Equal(t, int64(2), rs.aclTransportCount)
+	require.Equal(t, int64(1), rs.bitswapTransportCount)
+	// The piece protocol.
+	require.Equal(t, int64(1), rs.unknwonTransportCount)
+}
+
+func (s *serverTestSuite) TestRoutingV1ACLProtocol() {
+	t := s.T()
+
+	const cidStr = "bafybeigdyrzt5m6h6g5y2l3n4j5s7q4z6w7x8y9z0a1b2c3d4e5f6g7h8i9j0"
+	const aclProvider = "12D3KooWAGjvuFgSMiSdivCnxifF23ovdqb8j8nzYiEcdy6quL6a"
+	const mixedProvider = "12D3KooWLYDhmYYUnPzqu5nhj7kEuuDKWTdwHdPKUSF41TLXoqsi"
+	const bitswapProvider = "12D3KooWJ1uSDiYEwk3Z8NAh9BrDQb9nYCChoXc8dsSZBXuH3CUB"
+
+	s.serveRecords(cidStr, []backendRecord{
+		{"ctx1", aclProvider, mdACL},
+		{"ctx2", mixedProvider, concat(mdGateway, mdACL, mdPiece)},
+		{"ctx3", bitswapProvider, mdBitswap},
+	})
+
+	aclJSON := `{
+		"ID": "` + aclProvider + `",
+		"Addrs": ["/ip4/1.2.3.4/tcp/4001"],
+		"Protocols": ["transport-filecoin-piece-acl"],
+		"Schema": "peer",
+		"transport-filecoin-piece-acl": "ohIA"
+	}`
+	mixedJSON := `{
+		"ID": "` + mixedProvider + `",
+		"Addrs": ["/ip4/1.2.3.4/tcp/4001"],
+		"Protocols": ["transport-ipfs-gateway-http", "transport-filecoin-piece-acl", "transport-filecoin-piece-http"],
+		"Schema": "peer",
+		"transport-ipfs-gateway-http": "oBIA",
+		"transport-filecoin-piece-acl": "ohIA",
+		"transport-filecoin-piece-http": "sBIA"
+	}`
+
+	lines := s.routingV1Lines(cidStr, "")
+	require.Len(t, lines, 3)
+	require.JSONEq(t, aclJSON, lines[0])
+	require.JSONEq(t, mixedJSON, lines[1])
+
+	lines = s.routingV1Lines(cidStr, "?filter-protocols=transport-filecoin-piece-acl")
+	require.Len(t, lines, 2)
+	require.JSONEq(t, aclJSON, lines[0])
+	require.JSONEq(t, mixedJSON, lines[1])
+
+	lines = s.routingV1Lines(cidStr, "?filter-protocols=transport-bitswap,transport-ipfs-gateway-http")
+	require.Len(t, lines, 2)
+	require.JSONEq(t, mixedJSON, lines[0])
+	require.Contains(t, lines[1], bitswapProvider)
 }

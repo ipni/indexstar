@@ -277,7 +277,7 @@ func drProvFromResult(p model.ProviderResult) *drProvider {
 
 	provider.Metadata = make(map[string][]byte, md.Len())
 	for _, code := range md.Protocols() {
-		name := code.String()
+		name := protocolName(code)
 		provider.Protocols = append(provider.Protocols, name)
 		if _, ok := provider.Metadata[name]; ok {
 			// Same protocol listed twice: Get returns the first one.
