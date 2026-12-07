@@ -10,12 +10,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strings"
+	"slices"
 	"sync/atomic"
 	"time"
 
 	"github.com/ipni/go-libipni/find/model"
-	"github.com/ipni/go-libipni/metadata"
 	"github.com/ipni/indexstar/metrics"
 	"github.com/mercari/go-circuitbreaker"
 	"github.com/multiformats/go-multicodec"
@@ -34,6 +33,7 @@ type (
 		bitswapTransportCount   int64
 		graphsyncTransportCount int64
 		unknwonTransportCount   int64
+		invalidMetadataCount    int64
 		entriesByProvider       map[string]int64
 	}
 )
@@ -81,17 +81,20 @@ func (rs *resultStats) observeProviderResult(result *model.ProviderResult) {
 	}
 	rs.entriesByProvider[result.Provider.ID.String()]++
 
-	md := metadata.Default.New()
-	if err := md.UnmarshalBinary(result.Metadata); err != nil {
-		// TODO Refactor once there is concrete error type in index-provider
-		if strings.HasPrefix(err.Error(), "unknown transport id") {
-			// There is at least one unknown transport protocol
-			rs.unknwonTransportCount++
-		}
-		// Proceed with checking md, as unmarshal binary may have partially
-		// populated md with known transports
+	md, err := decodeMetadata(result.Metadata)
+	if err != nil {
+		// Count the metadata as invalid, and still count the protocols
+		// decoded before the one that failed.
+		rs.invalidMetadataCount++
 	}
+	// Count a protocol listed more than once in the same metadata only once,
+	// as /routing/v1 does.
+	var seen []multicodec.Code
 	for _, p := range md.Protocols() {
+		if slices.Contains(seen, p) {
+			continue
+		}
+		seen = append(seen, p)
 		switch p {
 		case multicodec.TransportBitswap:
 			rs.bitswapTransportCount++
@@ -133,6 +136,12 @@ func (rs *resultStats) reportMetrics(method string, detailedProvidersMetrics boo
 		metrics.FindResponse.
 			WithLabelValues(method, "unknown").
 			Add(float64(rs.unknwonTransportCount))
+	}
+
+	if rs.invalidMetadataCount > 0 {
+		metrics.FindResponse.
+			WithLabelValues(method, "invalid").
+			Add(float64(rs.invalidMetadataCount))
 	}
 
 	if rs.encCount > 0 {

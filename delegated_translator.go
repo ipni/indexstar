@@ -9,7 +9,6 @@ import (
 	"path"
 
 	"github.com/ipni/go-libipni/find/model"
-	"github.com/ipni/go-libipni/metadata"
 	"github.com/ipni/indexstar/metrics"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"github.com/multiformats/go-multiaddr"
@@ -261,30 +260,34 @@ type drProvider struct {
 }
 
 func drProvFromResult(p model.ProviderResult) *drProvider {
-	md := metadata.Default.New()
-	err := md.UnmarshalBinary(p.Metadata)
-	if err != nil {
-		return &drProvider{
-			Schema: peerSchema,
-			ID:     p.Provider.ID,
-			Addrs:  p.Provider.Addrs,
-		}
-	} else {
-		provider := &drProvider{
-			Schema:   peerSchema,
-			ID:       p.Provider.ID,
-			Addrs:    p.Provider.Addrs,
-			Metadata: make(map[string][]byte),
-		}
+	provider := &drProvider{
+		Schema: peerSchema,
+		ID:     p.Provider.ID,
+		Addrs:  p.Provider.Addrs,
+	}
 
-		for _, proto := range md.Protocols() {
-			pl := md.Get(proto)
-			plb, _ := pl.MarshalBinary()
-			provider.Protocols = append(provider.Protocols, proto.String())
-			provider.Metadata[proto.String()] = plb
-		}
+	// Keep the protocols decoded before a protocol that fails to decode.
+	md, err := decodeMetadata(p.Metadata)
+	if err != nil {
+		log.Debugw("Failed to decode metadata", "provider", p.Provider.ID, "decoded", md.Len(), "err", err)
+	}
+	if md.Len() == 0 {
 		return provider
 	}
+
+	provider.Metadata = make(map[string][]byte, md.Len())
+	for _, code := range md.Protocols() {
+		name := code.String()
+		if _, ok := provider.Metadata[name]; ok {
+			// Same protocol listed twice: list it once, with the first
+			// payload, which is the one Get returns.
+			continue
+		}
+		plb, _ := md.Get(code).MarshalBinary()
+		provider.Protocols = append(provider.Protocols, name)
+		provider.Metadata[name] = plb
+	}
+	return provider
 }
 
 func (dp drProvider) MarshalJSON() ([]byte, error) {
