@@ -10,12 +10,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/ipni/go-libipni/find/model"
-	"github.com/ipni/go-libipni/metadata"
 	"github.com/ipni/indexstar/metrics"
 	"github.com/mercari/go-circuitbreaker"
 	"github.com/multiformats/go-multicodec"
@@ -81,15 +79,11 @@ func (rs *resultStats) observeProviderResult(result *model.ProviderResult) {
 	}
 	rs.entriesByProvider[result.Provider.ID.String()]++
 
-	md := metadata.Default.New()
-	if err := md.UnmarshalBinary(result.Metadata); err != nil {
-		// TODO Refactor once there is concrete error type in index-provider
-		if strings.HasPrefix(err.Error(), "unknown transport id") {
-			// There is at least one unknown transport protocol
-			rs.unknwonTransportCount++
-		}
-		// Proceed with checking md, as unmarshal binary may have partially
-		// populated md with known transports
+	md, err := decodeMetadata(result.Metadata)
+	if err != nil {
+		// Count the protocol that failed to decode as unknown, and still
+		// count the protocols decoded before it.
+		rs.unknwonTransportCount++
 	}
 	for _, p := range md.Protocols() {
 		switch p {
