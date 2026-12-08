@@ -290,7 +290,11 @@ func TestProtocolName(t *testing.T) {
 	require.Equal(t, nameBitswap, protocolName(multicodec.TransportBitswap))
 	// Without the internal name, go-multicodec v0.10.0 has no name for 0x0922.
 	// Once this fails, use the go-multicodec constant and name instead.
-	require.Equal(t, "Code(2338)", transportFilecoinPieceAcl.String())
+	require.Equal(t, "Code(2338)", transportFilecoinPieceAcl.String(),
+		"go-multicodec now knows 0x0922: in metadata.go, replace "+
+			"transportFilecoinPieceAcl with multicodec.TransportFilecoinPieceAcl, "+
+			"drop transportFilecoinPieceAclName and protocolName (use "+
+			"Code.String), then delete this assertion")
 }
 
 func TestDrProvFromResultACL(t *testing.T) {
