@@ -108,9 +108,9 @@ func TestDrProvFromResultProtocols(t *testing.T) {
 			wantMetadata:  map[string][]byte{nameGateway: mdGateway, nameUnregisteredPayload: mdUnregistered},
 		},
 		{
-			name:          "same protocol twice keeps the first payload",
+			name:          "same protocol twice is listed once with the first payload",
 			metadata:      concat(mdUnregistered, []byte{0xc0, 0x12, 0x01, 0x07}),
-			wantProtocols: []string{nameUnregisteredPayload, nameUnregisteredPayload},
+			wantProtocols: []string{nameUnregisteredPayload},
 			wantMetadata:  map[string][]byte{nameUnregisteredPayload: mdUnregistered},
 		},
 		{
