@@ -1,6 +1,6 @@
 module github.com/ipni/indexstar
 
-go 1.26.0
+go 1.27.5
 
 require (
 	github.com/ipfs/go-cid v0.6.2
