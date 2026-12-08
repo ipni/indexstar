@@ -448,3 +448,19 @@ func (s *serverTestSuite) TestRoutingV1ACLProtocol() {
 	require.JSONEq(t, mixedJSON, lines[0])
 	require.Contains(t, lines[1], bitswapProvider)
 }
+
+func TestDrRespDeduplicatesIdenticalRecords(t *testing.T) {
+	pid, err := peer.Decode(testProviderID)
+	require.NoError(t, err)
+	// The dedup key used to range over the Metadata map, whose iteration
+	// order is random, so identical records with two or more protocols
+	// could get different keys and all be returned.
+	out := &drResp{}
+	for range 20 {
+		out.append(drProvFromResult(model.ProviderResult{
+			Metadata: concat(mdGateway, mdUnregisteredEmpty, mdPiece),
+			Provider: &peer.AddrInfo{ID: pid},
+		}))
+	}
+	require.Len(t, out.Providers, 1)
+}
