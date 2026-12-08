@@ -293,3 +293,19 @@ func TestResultStatsCountsRepeatedProtocolOnce(t *testing.T) {
 	require.Equal(t, int64(1), rs.bitswapTransportCount)
 	require.Equal(t, int64(1), rs.unknwonTransportCount)
 }
+
+func TestDrRespDeduplicatesIdenticalRecords(t *testing.T) {
+	pid, err := peer.Decode(testProviderID)
+	require.NoError(t, err)
+	// The dedup key used to range over the Metadata map, whose iteration
+	// order is random, so identical records with two or more protocols
+	// could get different keys and all be returned.
+	out := &drResp{}
+	for range 20 {
+		out.append(drProvFromResult(model.ProviderResult{
+			Metadata: concat(mdGateway, mdUnregisteredEmpty, mdPiece),
+			Provider: &peer.AddrInfo{ID: pid},
+		}))
+	}
+	require.Len(t, out.Providers, 1)
+}

@@ -236,8 +236,10 @@ func (dr *drResp) append(drp *drProvider) bool {
 		drpb = append(drpb, []byte(proto)...)
 	}
 	drpb = append(drpb, []byte(drp.Schema)...)
-	for _, meta := range drp.Metadata {
-		drpb = append(drpb, meta...)
+	// Follow Protocols, not the Metadata map, whose iteration order is
+	// random: otherwise identical records can get different keys.
+	for _, proto := range drp.Protocols {
+		drpb = append(drpb, drp.Metadata[proto]...)
 	}
 	key := crc32.ChecksumIEEE(drpb)
 	if dr.seenProviders == nil {
