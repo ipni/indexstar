@@ -1,4 +1,6 @@
-FROM golang:alpine AS builder
+FROM golang:1.27-alpine AS builder
+# Let go.mod's go line pull a newer patch toolchain if this image is older.
+ENV GOTOOLCHAIN=auto
 
 RUN apk update && apk add --no-cache git
 
