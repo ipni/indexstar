@@ -190,8 +190,10 @@ func TestResultStatsCountsDecodeFailures(t *testing.T) {
 		rs.observeProviderResult(&model.ProviderResult{Metadata: md, Provider: &peer.AddrInfo{ID: pid}})
 	}
 	require.Equal(t, int64(3), rs.bitswapTransportCount)
-	// The piece protocol, and the two entries that failed to decode.
-	require.Equal(t, int64(3), rs.unknwonTransportCount)
+	// The piece protocol is not in the switch, so it counts as unknown.
+	require.Equal(t, int64(1), rs.unknwonTransportCount)
+	// The two entries that failed to decode.
+	require.Equal(t, int64(2), rs.invalidMetadataCount)
 }
 
 // routingV1Lines requests /routing/v1/providers/{cid} as NDJSON and returns

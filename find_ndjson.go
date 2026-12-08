@@ -33,6 +33,7 @@ type (
 		graphsyncTransportCount int64
 		aclTransportCount       int64
 		unknwonTransportCount   int64
+		invalidMetadataCount    int64
 		entriesByProvider       map[string]int64
 	}
 )
@@ -82,9 +83,9 @@ func (rs *resultStats) observeProviderResult(result *model.ProviderResult) {
 
 	md, err := decodeMetadata(result.Metadata)
 	if err != nil {
-		// Count the protocol that failed to decode as unknown, and still
-		// count the protocols decoded before it.
-		rs.unknwonTransportCount++
+		// Count the metadata as invalid, and still count the protocols
+		// decoded before the one that failed.
+		rs.invalidMetadataCount++
 	}
 	for _, p := range md.Protocols() {
 		switch p {
@@ -136,6 +137,12 @@ func (rs *resultStats) reportMetrics(method string, detailedProvidersMetrics boo
 		metrics.FindResponse.
 			WithLabelValues(method, "unknown").
 			Add(float64(rs.unknwonTransportCount))
+	}
+
+	if rs.invalidMetadataCount > 0 {
+		metrics.FindResponse.
+			WithLabelValues(method, "invalid").
+			Add(float64(rs.invalidMetadataCount))
 	}
 
 	if rs.encCount > 0 {
