@@ -303,11 +303,22 @@ func (s *server) updateTopProviders() {
 }
 
 func (s *server) Serve() <-chan error {
+	var cc cacheControls
+	if err := cc.parse(); err != nil {
+		ec := make(chan error, 1)
+		ec <- err
+		close(ec)
+		return ec
+	}
+	findCache := func(next http.HandlerFunc) http.HandlerFunc {
+		return withCacheControl(cc.findSuccess, cc.findNotFound, next)
+	}
+
 	mux := http.NewServeMux()
-	mux.HandleFunc("/cid/", func(w http.ResponseWriter, r *http.Request) { s.findCid(w, r, false) })
-	mux.HandleFunc("/encrypted/cid/", func(w http.ResponseWriter, r *http.Request) { s.findCid(w, r, true) })
-	mux.HandleFunc("/multihash/", func(w http.ResponseWriter, r *http.Request) { s.findMultihashSubtree(w, r, false) })
-	mux.HandleFunc("/encrypted/multihash/", func(w http.ResponseWriter, r *http.Request) { s.findMultihashSubtree(w, r, true) })
+	mux.HandleFunc("/cid/", findCache(func(w http.ResponseWriter, r *http.Request) { s.findCid(w, r, false) }))
+	mux.HandleFunc("/encrypted/cid/", findCache(func(w http.ResponseWriter, r *http.Request) { s.findCid(w, r, true) }))
+	mux.HandleFunc("/multihash/", findCache(func(w http.ResponseWriter, r *http.Request) { s.findMultihashSubtree(w, r, false) }))
+	mux.HandleFunc("/encrypted/multihash/", findCache(func(w http.ResponseWriter, r *http.Request) { s.findMultihashSubtree(w, r, true) }))
 	mux.HandleFunc("/metadata/", s.findMetadataSubtree)
 	mux.HandleFunc("/providers", s.providers)
 	mux.HandleFunc("/providers/", s.provider)
@@ -317,8 +328,8 @@ func (s *server) Serve() <-chan error {
 	delegated, err := NewDelegatedTranslator(
 		s.doFind,
 		s.doFindStreaming,
-		config.DelegatedRouting.CacheControlSuccessHeader,
-		config.DelegatedRouting.CacheControlNotFoundHeader,
+		cc.delegatedSuccess,
+		cc.delegatedNotFound,
 		config.DelegatedRouting.MaxJSONEntries,
 	)
 	if err != nil {
