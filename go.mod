@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/ipfs/go-cid v0.6.2
 	github.com/ipfs/go-log/v2 v2.9.2
-	github.com/ipni/go-libipni v0.10.1
+	github.com/ipni/go-libipni v0.10.1-0.20261208164125-581f3bc97937
 	github.com/libp2p/go-libp2p v0.51.0
 	github.com/mercari/go-circuitbreaker v0.0.2
 	github.com/multiformats/go-multiaddr v0.16.1
