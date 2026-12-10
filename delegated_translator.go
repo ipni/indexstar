@@ -207,10 +207,17 @@ func (dt *delegatedTranslator) findJSON(r *http.Request, uri *url.URL, encrypted
 		}
 	}
 
+	dt.writeFound(w, out)
+}
+
+// writeFound writes out as a successful JSON response, or a 500 if out
+// cannot be serialized.
+func (dt *delegatedTranslator) writeFound(w http.ResponseWriter, out any) {
 	outBytes, err := json.Marshal(out)
 	if err != nil {
 		log.Warnw("failed to serialize response", "err", err)
 		http.Error(w, "", http.StatusInternalServerError)
+		return
 	}
 
 	w.Header().Set("Cache-Control", dt.cacheControlSuccessHeader)
