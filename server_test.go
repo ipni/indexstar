@@ -47,8 +47,6 @@ func TestServerTestSuite(t *testing.T) {
 }
 
 func (s *serverTestSuite) SetupTest() {
-	t := s.T()
-
 	logging.SetDebugLogging()
 
 	s.testBackendServer = httptest.NewServer(
@@ -61,6 +59,16 @@ func (s *serverTestSuite) SetupTest() {
 		}),
 	)
 
+	s.backendHandler = nil
+
+	s.startServer()
+}
+
+// startServer starts the server on new listeners. Serve reads the global
+// config, so a test that changes config calls restartServer afterwards.
+func (s *serverTestSuite) startServer() {
+	t := s.T()
+
 	listener, err := nettest.NewLocalListener("tcp")
 	require.NoError(t, err)
 	s.srvListener = listener
@@ -68,8 +76,6 @@ func (s *serverTestSuite) SetupTest() {
 	metricsListener, err := nettest.NewLocalListener("tcp")
 	require.NoError(t, err)
 	s.metricsListener = metricsListener
-
-	s.backendHandler = nil
 
 	be, err := NewBackend(s.testBackendServer.URL, nil, Matchers.Any)
 	require.NoError(t, err)
@@ -90,7 +96,7 @@ func (s *serverTestSuite) SetupTest() {
 	s.srvErrChan = s.srv.Serve()
 }
 
-func (s *serverTestSuite) TearDownTest() {
+func (s *serverTestSuite) stopServer() {
 	s.srvCancel()
 
 	for err := range s.srvErrChan {
@@ -99,6 +105,15 @@ func (s *serverTestSuite) TearDownTest() {
 
 	s.srvListener.Close()
 	s.metricsListener.Close()
+}
+
+func (s *serverTestSuite) restartServer() {
+	s.stopServer()
+	s.startServer()
+}
+
+func (s *serverTestSuite) TearDownTest() {
+	s.stopServer()
 	s.testBackendServer.Close()
 	logging.SetAllLoggers(logging.LevelError)
 }

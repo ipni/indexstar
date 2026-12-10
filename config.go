@@ -35,6 +35,12 @@ const (
 	defaultDelegatedRoutingCacheControlSuccessHeader  = "public, max-age=300, s-maxage=300, stale-while-revalidate=60, stale-if-error=120"
 	defaultDelegatedRoutingCacheControlNotFoundHeader = "public, max-age=300, s-maxage=300, stale-while-revalidate=60, stale-if-error=120"
 
+	// The /cid and /multihash lookups send no Cache-Control header by default.
+	// Every Cache-Control setting may use jitter(seconds, fraction); see
+	// cacheControl.
+	defaultFindCacheControlSuccessHeader  = ""
+	defaultFindCacheControlNotFoundHeader = ""
+
 	defaultStatMaxProviders         = 10
 	defaultStatProviderReportUpdate = 5 * time.Minute
 
@@ -80,6 +86,10 @@ var config struct {
 		CacheControlSuccessHeader  string
 		CacheControlNotFoundHeader string
 	}
+	Find struct {
+		CacheControlSuccessHeader  string
+		CacheControlNotFoundHeader string
+	}
 }
 
 func init() {
@@ -112,6 +122,9 @@ func init() {
 	config.DelegatedRouting.MaxJSONEntries = getEnvOrDefault[int]("DELEGATED_ROUTING_MAX_JSON_ENTRIES", defaultDelegatedRoutingMaxJSONEntries)
 	config.DelegatedRouting.CacheControlSuccessHeader = getEnvOrDefault[string]("DELEGATED_ROUTING_CACHE_CONTROL_SUCCESS_HEADER", defaultDelegatedRoutingCacheControlSuccessHeader)
 	config.DelegatedRouting.CacheControlNotFoundHeader = getEnvOrDefault[string]("DELEGATED_ROUTING_CACHE_CONTROL_NOT_FOUND_HEADER", defaultDelegatedRoutingCacheControlNotFoundHeader)
+
+	config.Find.CacheControlSuccessHeader = getEnvOrDefault[string]("FIND_CACHE_CONTROL_SUCCESS_HEADER", defaultFindCacheControlSuccessHeader)
+	config.Find.CacheControlNotFoundHeader = getEnvOrDefault[string]("FIND_CACHE_CONTROL_NOT_FOUND_HEADER", defaultFindCacheControlNotFoundHeader)
 }
 
 func getEnvOrDefault[T any](key string, def T) T {
