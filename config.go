@@ -36,7 +36,7 @@ const (
 	defaultDelegatedRoutingCacheControlNotFoundHeader = "public, max-age=300, s-maxage=300, stale-while-revalidate=60, stale-if-error=120"
 
 	// The /cid and /multihash lookups send no Cache-Control header by default.
-	// Every Cache-Control setting may use jitter(seconds, fraction); see
+	// Every Cache-Control setting may use {{jitter(min, max)}}; see
 	// cacheControl.
 	defaultFindCacheControlSuccessHeader  = ""
 	defaultFindCacheControlNotFoundHeader = ""

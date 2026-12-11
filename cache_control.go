@@ -10,78 +10,92 @@ import (
 )
 
 // cacheControl is a Cache-Control header value in which each
-// jitter(seconds, fraction) expression is replaced, for each response, by
-// seconds stretched by a random factor in [1, 1+fraction). For example
-// "public, s-maxage=jitter(1200, 0.5)" gives s-maxage between 1200 and 1799.
-// All expressions in one response use the same random draw, so
-// "max-age=jitter(300, 0.5), s-maxage=jitter(1200, 0.5)" keeps s-maxage four
-// times max-age.
+// {{jitter(min, max)}} expression is replaced, for each response, by a random
+// whole number of seconds from min to max, both included. For example
+// "public, s-maxage={{jitter(1080, 1200)}}" gives s-maxage between 1080 and
+// 1200. Spaces are allowed around each part, as in
+// "{{ jitter( 1080, 1200 ) }}". The braces mark the expression as something
+// indexstar fills in, not text sent as is. A real Cache-Control value has
+// none of them, so every {{...}} must be a valid expression, and a stray }}
+// or a jitter( outside braces is an error too.
+// All expressions in one response use the same random draw, so each lands at
+// the same point of its range: "max-age={{jitter(300, 600)}},
+// s-maxage={{jitter(1200, 2400)}}" keeps s-maxage about four times max-age.
 // The rest of the value is sent as configured; indexstar does not interpret
 // the directives.
 //
 // Without jitter, every response cached at the same moment expires at the
 // same moment. A burst of lookups, such as one for newly published CIDs that
 // are not indexed yet, then comes back as a burst once per cache lifetime and
-// keeps the request rate oscillating for many hours. The jitter only ever
-// lengthens the lifetime, so the configured seconds stay the minimum, and a
-// CDN minimum TTL set to the same value does not clamp the spread away.
+// keeps the request rate oscillating for many hours. max is the longest
+// lifetime sent. A CDN minimum TTL above min raises the shorter lifetimes
+// back up, so it should be at most min.
 type cacheControl struct {
 	value string
 	// parts is the fixed text around the expressions: parts[i] comes before
 	// ages[i], and the last part ends the value. It is built once, so a
 	// response only writes the parts and the numbers.
 	parts []string
-	ages  []jitteredAge
+	ages  []ageRange
 	// size is the length of all parts together.
 	size int
 }
 
-type jitteredAge struct {
-	seconds int64
-	jitter  float64
+// ageRange is the range of seconds of one {{jitter(min, max)}} expression.
+type ageRange struct {
+	min, max int64
 }
 
-const jitterPrefix = "jitter("
+const (
+	exprOpen  = "{{"
+	exprClose = "}}"
+)
 
-// maxJitter bounds the fraction: at most double a lifetime. A larger value
-// is more likely a typo, such as 5 for 0.5, than a wish for lifetimes up to
-// six times longer.
-const maxJitter = 1.0
-
-// maxDeltaSeconds caps a stretched age: RFC 9111, section 1.2.2, lets a cache
-// treat any larger delta-seconds as 2147483648, and the cap keeps the
-// multiplication from overflowing.
+// maxDeltaSeconds bounds min and max: RFC 9111, section 1.2.2, lets a cache
+// treat any larger delta-seconds as 2147483648.
 const maxDeltaSeconds = 1<<31 - 1
 
 // parseCacheControl parses value once, so that each response only needs to
-// format the stretched ages. A value without jitter expressions is sent
+// format the drawn ages. A value without {{...}} expressions is sent
 // unchanged. An empty value means no Cache-Control header.
 func parseCacheControl(value string) (cacheControl, error) {
 	cc := cacheControl{value: value}
 	var parts []string
-	var ages []jitteredAge
+	var ages []ageRange
 	rest := value
 	for {
-		before, expr, found := strings.Cut(rest, jitterPrefix)
+		before, expr, found := strings.Cut(rest, exprOpen)
 		if !found {
 			break
 		}
-		args, after, closed := strings.Cut(expr, ")")
+		expr, after, closed := strings.Cut(expr, exprClose)
 		if !closed {
-			return cacheControl{}, fmt.Errorf("unclosed %s...)", jitterPrefix)
+			return cacheControl{}, fmt.Errorf("unclosed %s", exprOpen)
 		}
-		age, err := parseJitterArgs(args)
+		age, err := parseJitter(expr)
 		if err != nil {
-			return cacheControl{}, fmt.Errorf("%s%s): %w", jitterPrefix, args, err)
+			return cacheControl{}, fmt.Errorf("%s%s%s: %w", exprOpen, expr, exprClose, err)
 		}
 		parts = append(parts, before)
 		ages = append(ages, age)
 		rest = after
 	}
+	parts = append(parts, rest)
+	// Text left over from a mistyped expression, such as braces forgotten
+	// or only one of them, would go out as an invalid directive that the CDN
+	// silently ignores.
+	for _, p := range parts {
+		if strings.Contains(p, exprClose) {
+			return cacheControl{}, fmt.Errorf("%s without %s", exprClose, exprOpen)
+		}
+		if strings.Contains(p, "jitter(") {
+			return cacheControl{}, fmt.Errorf("jitter( outside %s...%s", exprOpen, exprClose)
+		}
+	}
 	if len(ages) == 0 {
 		return cc, nil
 	}
-	cc.parts = append(parts, rest)
+	cc.parts = parts
 	cc.ages = ages
 	for _, p := range cc.parts {
 		cc.size += len(p)
@@ -89,22 +103,47 @@ func parseCacheControl(value string) (cacheControl, error) {
 	return cc, nil
 }
 
-// parseJitterArgs parses the "seconds, fraction" inside jitter(...).
-func parseJitterArgs(args string) (jitteredAge, error) {
-	secondsArg, jitterArg, ok := strings.Cut(args, ",")
+// parseJitter parses the "jitter(min, max)" inside {{...}}, with spaces
+// allowed around each part.
+func parseJitter(expr string) (ageRange, error) {
+	const usage = "want {{jitter(min, max)}}"
+	args, ok := strings.CutPrefix(strings.TrimSpace(expr), "jitter")
 	if !ok {
-		return jitteredAge{}, errors.New("want jitter(seconds, fraction)")
+		return ageRange{}, errors.New(usage)
 	}
-	seconds, err := strconv.ParseInt(strings.TrimSpace(secondsArg), 10, 64)
-	if err != nil || seconds < 0 || seconds > maxDeltaSeconds {
-		return jitteredAge{}, fmt.Errorf("seconds must be a whole number from 0 to %d", maxDeltaSeconds)
+	args, ok = strings.CutPrefix(strings.TrimSpace(args), "(")
+	if !ok {
+		return ageRange{}, errors.New(usage)
 	}
-	jitter, err := strconv.ParseFloat(strings.TrimSpace(jitterArg), 64)
-	// The comparisons are false for NaN, so it is rejected too.
-	if err != nil || !(jitter >= 0 && jitter <= maxJitter) {
-		return jitteredAge{}, fmt.Errorf("fraction must be a number from 0 to %v", maxJitter)
+	args, ok = strings.CutSuffix(args, ")")
+	if !ok {
+		return ageRange{}, errors.New(usage)
 	}
-	return jitteredAge{seconds: seconds, jitter: jitter}, nil
+	minArg, maxArg, ok := strings.Cut(args, ",")
+	if !ok {
+		return ageRange{}, errors.New(usage)
+	}
+	lo, okMin := parseSeconds(minArg)
+	hi, okMax := parseSeconds(maxArg)
+	if !okMin || !okMax {
+		return ageRange{}, fmt.Errorf("min and max must be whole numbers from 0 to %d", maxDeltaSeconds)
+	}
+	if lo > hi {
+		return ageRange{}, errors.New("min must be at most max")
+	}
+	return ageRange{min: lo, max: hi}, nil
+}
+
+// parseSeconds parses a whole number of seconds from 0 to maxDeltaSeconds,
+// written as digits only, with spaces around them allowed.
+func parseSeconds(arg string) (int64, bool) {
+	arg = strings.TrimSpace(arg)
+	// strconv.ParseInt also takes a leading + or -.
+	if arg == "" || arg[0] < '0' || arg[0] > '9' {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(arg, 10, 64)
+	return n, err == nil && n <= maxDeltaSeconds
 }
 
 // String returns the header value for one response.
@@ -112,16 +151,19 @@ func (cc cacheControl) String() string {
 	if len(cc.ages) == 0 {
 		return cc.value
 	}
-	// One draw for all expressions, so they stretch together.
+	// One draw for all expressions, so they land at the same point of their
+	// ranges.
 	r := rand.Float64()
 	var b strings.Builder
-	// A stretched age is at most 10 digits.
+	// An age is at most 10 digits.
 	b.Grow(cc.size + 10*len(cc.ages))
 	var digits [10]byte
 	for i, a := range cc.ages {
 		b.WriteString(cc.parts[i])
-		seconds := min(float64(a.seconds)*(1+r*a.jitter), maxDeltaSeconds)
-		b.Write(strconv.AppendInt(digits[:0], int64(seconds), 10))
+		// r is below 1, but the product can round up to the full span, so
+		// cap at max.
+		seconds := min(a.min+int64(r*float64(a.max-a.min+1)), a.max)
+		b.Write(strconv.AppendInt(digits[:0], seconds, 10))
 	}
 	b.WriteString(cc.parts[len(cc.ages)])
 	return b.String()

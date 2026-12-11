@@ -20,9 +20,9 @@ func (s *serverTestSuite) TestFindCacheControl() {
 
 	saved := config
 	t.Cleanup(func() { config = saved })
-	config.Find.CacheControlSuccessHeader = "public, s-maxage=jitter(7200, 0.5)"
-	config.Find.CacheControlNotFoundHeader = "public, s-maxage=jitter(1200, 0.5)"
-	config.DelegatedRouting.CacheControlSuccessHeader = "public, max-age=300, s-maxage=jitter(300, 0.5)"
+	config.Find.CacheControlSuccessHeader = "public, s-maxage={{jitter(6480, 7200)}}"
+	config.Find.CacheControlNotFoundHeader = "public, s-maxage={{jitter(1080, 1200)}}"
+	config.DelegatedRouting.CacheControlSuccessHeader = "public, max-age=300, s-maxage={{jitter(270, 300)}}"
 	s.restartServer()
 
 	decoded, err := cid.Decode(testFindCID)
@@ -62,7 +62,7 @@ func (s *serverTestSuite) TestFindCacheControl() {
 		json   = "application/json"
 		ndjson = "application/x-ndjson"
 	)
-	type ageRange struct{ min, max int }
+	type secondsRange struct{ min, max int }
 	cidPath := "/cid/" + testFindCID
 
 	for _, tc := range []struct {
@@ -72,20 +72,20 @@ func (s *serverTestSuite) TestFindCacheControl() {
 		accept  string
 		backend http.HandlerFunc
 		status  int
-		// sMaxAge is the range s-maxage must fall in; nil means no
-		// Cache-Control header.
-		sMaxAge *ageRange
+		// sMaxAge is the range s-maxage must fall in, both ends included;
+		// nil means no Cache-Control header.
+		sMaxAge *secondsRange
 	}{
-		{"cid found json", http.MethodGet, cidPath, json, found, http.StatusOK, &ageRange{7200, 10800}},
-		{"cid found ndjson", http.MethodGet, cidPath, ndjson, found, http.StatusOK, &ageRange{7200, 10800}},
-		{"multihash found", http.MethodGet, "/multihash/" + decoded.Hash().B58String(), json, found, http.StatusOK, &ageRange{7200, 10800}},
-		{"cid not found json", http.MethodGet, cidPath, json, notFound, http.StatusNotFound, &ageRange{1200, 1800}},
-		{"cid not found ndjson", http.MethodGet, cidPath, ndjson, notFound, http.StatusNotFound, &ageRange{1200, 1800}},
+		{"cid found json", http.MethodGet, cidPath, json, found, http.StatusOK, &secondsRange{6480, 7200}},
+		{"cid found ndjson", http.MethodGet, cidPath, ndjson, found, http.StatusOK, &secondsRange{6480, 7200}},
+		{"multihash found", http.MethodGet, "/multihash/" + decoded.Hash().B58String(), json, found, http.StatusOK, &secondsRange{6480, 7200}},
+		{"cid not found json", http.MethodGet, cidPath, json, notFound, http.StatusNotFound, &secondsRange{1080, 1200}},
+		{"cid not found ndjson", http.MethodGet, cidPath, ndjson, notFound, http.StatusNotFound, &secondsRange{1080, 1200}},
 		{"bad cid", http.MethodGet, "/cid/not-a-cid", json, found, http.StatusBadRequest, nil},
 		{"backend failed", http.MethodGet, cidPath, json, dropConnection, http.StatusGatewayTimeout, nil},
 		{"options", http.MethodOptions, cidPath, json, found, http.StatusAccepted, nil},
 		{"head", http.MethodHead, cidPath, json, found, http.StatusMethodNotAllowed, nil},
-		{"delegated routing found", http.MethodGet, "/routing/v1/providers/" + testFindCID, json, found, http.StatusOK, &ageRange{300, 450}},
+		{"delegated routing found", http.MethodGet, "/routing/v1/providers/" + testFindCID, json, found, http.StatusOK, &secondsRange{270, 300}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s.backendHandler = tc.backend
@@ -113,7 +113,7 @@ func (s *serverTestSuite) TestFindCacheControl() {
 				}
 			}
 			require.GreaterOrEqual(t, sMaxAge, tc.sMaxAge.min, cc)
-			require.Less(t, sMaxAge, tc.sMaxAge.max, cc)
+			require.LessOrEqual(t, sMaxAge, tc.sMaxAge.max, cc)
 		})
 	}
 }
@@ -158,7 +158,7 @@ func (s *serverTestSuite) TestServeRejectsBadCacheControl() {
 
 	saved := config
 	t.Cleanup(func() { config = saved })
-	config.DelegatedRouting.CacheControlSuccessHeader = "public, s-maxage=jitter(7200)"
+	config.DelegatedRouting.CacheControlSuccessHeader = "public, s-maxage={{jitter(7200)}}"
 
 	s.stopServer()
 	listener, err := nettest.NewLocalListener("tcp")
