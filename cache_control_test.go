@@ -41,13 +41,15 @@ func TestCacheControlWithoutJitter(t *testing.T) {
 		"public, max-age=300, s-maxage=1200, stale-while-revalidate=60",
 		// Sent as configured: indexstar does not interpret directives.
 		`private="a,b", max-age="300", no-cache="Set-Cookie,Foo"`,
+		// Single braces can be in a quoted directive value.
+		`no-cache="{Foo}"`,
 	} {
 		require.Equal(t, v, mustParse(t, v).String())
 	}
 }
 
 func TestCacheControlJitter(t *testing.T) {
-	cc := mustParse(t, "public, max-age=jitter(300, 0.5), s-maxage=jitter( 1200 ,0.25 ), stale-while-revalidate=60, stale-if-error=120")
+	cc := mustParse(t, "public, max-age={{jitter(300, 450)}}, s-maxage={{jitter( 1200 ,1500 )}}, stale-while-revalidate=60, stale-if-error=120")
 
 	seenMaxAge := map[int64]struct{}{}
 	for range 1000 {
@@ -57,59 +59,103 @@ func TestCacheControlJitter(t *testing.T) {
 
 		a := ages(t, v)
 		require.GreaterOrEqual(t, a["max-age"], int64(300))
-		require.Less(t, a["max-age"], int64(450))
+		require.LessOrEqual(t, a["max-age"], int64(450))
 		require.GreaterOrEqual(t, a["s-maxage"], int64(1200))
-		require.Less(t, a["s-maxage"], int64(1500))
+		require.LessOrEqual(t, a["s-maxage"], int64(1500))
 		seenMaxAge[a["max-age"]] = struct{}{}
 
-		// Both expressions use the same draw r: max-age = 300*(1+r*0.5)
-		// and s-maxage = 1200*(1+r*0.25), each truncated to whole seconds.
-		rMaxAge := (float64(a["max-age"])/300 - 1) / 0.5
-		rSMaxAge := (float64(a["s-maxage"])/1200 - 1) / 0.25
+		// Both expressions use the same draw r, so they sit at the same
+		// point of their ranges: max-age = 300+r*151 and
+		// s-maxage = 1200+r*301, each rounded down to whole seconds.
+		rMaxAge := float64(a["max-age"]-300) / 151
+		rSMaxAge := float64(a["s-maxage"]-1200) / 301
 		require.InDelta(t, rMaxAge, rSMaxAge, 0.01, v)
 	}
 	// The values spread over the range rather than repeating one value.
 	require.Greater(t, len(seenMaxAge), 100)
 }
 
-func TestCacheControlSameFractionKeepsRatio(t *testing.T) {
-	cc := mustParse(t, "max-age=jitter(300, 0.5), s-maxage=jitter(1200, 0.5)")
+func TestCacheControlJitterSpaces(t *testing.T) {
+	for _, v := range []string{
+		"s-maxage={{jitter(1200,1200)}}",
+		"s-maxage={{ jitter( 1200, 1200 ) }}",
+		"s-maxage={{  jitter  (  1200  ,  1200  )  }}",
+		"s-maxage={{\tjitter(1200,\t1200)\t}}",
+	} {
+		require.Equal(t, "s-maxage=1200", mustParse(t, v).String(), v)
+	}
+}
+
+func TestCacheControlJitterReachesBothEnds(t *testing.T) {
+	cc := mustParse(t, "s-maxage={{jitter(1199, 1200)}}")
+	seen := map[int64]struct{}{}
 	for range 1000 {
 		a := ages(t, cc.String())
-		// s-maxage is four times max-age before truncation to whole seconds.
-		require.InDelta(t, 4*a["max-age"], a["s-maxage"], 4)
+		require.GreaterOrEqual(t, a["s-maxage"], int64(1199))
+		require.LessOrEqual(t, a["s-maxage"], int64(1200))
+		seen[a["s-maxage"]] = struct{}{}
 	}
+	require.Len(t, seen, 2)
 }
 
-func TestCacheControlZeroJitter(t *testing.T) {
-	require.Equal(t, "s-maxage=1200", mustParse(t, "s-maxage=jitter(1200, 0)").String())
+func TestCacheControlJitterSingleValue(t *testing.T) {
+	require.Equal(t, "s-maxage=1200", mustParse(t, "s-maxage={{jitter(1200, 1200)}}").String())
 }
 
-func TestCacheControlCapsStretchedAge(t *testing.T) {
-	// Stays below the cap only until it is stretched.
-	cc := mustParse(t, "max-age=jitter(2147483000, 1)")
+func TestCacheControlJitterFullRange(t *testing.T) {
+	cc := mustParse(t, "max-age={{jitter(0, 2147483647)}}")
+	var low, high int
 	for range 100 {
 		a := ages(t, cc.String())
-		require.GreaterOrEqual(t, a["max-age"], int64(2147483000))
+		require.GreaterOrEqual(t, a["max-age"], int64(0))
 		require.LessOrEqual(t, a["max-age"], int64(maxDeltaSeconds))
+		if a["max-age"] < 1<<30 {
+			low++
+		} else {
+			high++
+		}
 	}
+	// The draw spreads over the whole range: a draw stuck at min or max
+	// lands all values in one half. By chance that happens once in 2^99 runs.
+	require.Positive(t, low)
+	require.Positive(t, high)
 }
 
 func TestParseCacheControlErrors(t *testing.T) {
 	for _, v := range []string{
-		"max-age=jitter(1200",
-		"max-age=jitter(1200)",
-		"max-age=jitter(, 0.5)",
-		"max-age=jitter(soon, 0.5)",
-		"max-age=jitter(-1, 0.5)",
-		"max-age=jitter(2147483648, 0.5)",
-		"max-age=jitter(1200, lots)",
-		"max-age=jitter(1200, -0.1)",
-		"max-age=jitter(1200, 1.01)",
-		"max-age=jitter(1200, 5)",
-		"max-age=jitter(1200, Inf)",
-		"max-age=jitter(1200, NaN)",
-		"max-age=jitter(300, 0.5), s-maxage=jitter(1200, 0.5",
+		"max-age={{jitter(1080, 1200)",
+		"max-age={{jitter(1080, 1200)}",
+		"max-age={{jitter(1080, 1200}}",
+		"max-age={{jitter 1080, 1200}}",
+		"max-age={{jiter(1080, 1200)}}",
+		"max-age={{ }}",
+		"max-age={{1080}}",
+		"max-age={{jitter(1080, 1200)x}}",
+		"max-age={{jitter(1200)}}",
+		// Braces forgotten, or only one of them.
+		"max-age=jitter(1080, 1200)",
+		"max-age={jitter(1080, 1200)}",
+		"max-age={jitter(1080, 1200)}}",
+		"max-age=jitter(1080, 1200)}}",
+		"max-age={{jitter(1080, 1200)}}, s-maxage=jitter(1080, 1200)",
+		"max-age={{jitter(1080, 1200)}}}}",
+		"max-age=1200}}",
+		"max-age={{jitter(, 1200)}}",
+		"max-age={{jitter(1200, )}}",
+		"max-age={{jitter(soon, 1200)}}",
+		"max-age={{jitter(1080, later)}}",
+		"max-age={{jitter(1080.5, 1200)}}",
+		"max-age={{jitter(-1, 1200)}}",
+		"max-age={{jitter(-0, 1200)}}",
+		"max-age={{jitter(+1080, 1200)}}",
+		"max-age={{jitter(1080, +1200)}}",
+		"max-age={{jitter(1080, - 1200)}}",
+		"max-age={{jitter(1_080, 1200)}}",
+		"max-age={{jitter(0x10, 1200)}}",
+		"max-age={{jitter(0, 2147483648)}}",
+		"max-age={{jitter(1200, 1080)}}",
+		"max-age={{jitter(1080, 1200, 1300)}}",
+		"max-age={{jitter(300, 450)}}, s-maxage={{jitter(1200, 1500)",
 	} {
 		_, err := parseCacheControl(v)
 		require.Error(t, err, v)
@@ -119,11 +165,11 @@ func TestParseCacheControlErrors(t *testing.T) {
 func TestCacheControlsParseNamesVariable(t *testing.T) {
 	saved := config
 	t.Cleanup(func() { config = saved })
-	config.Find.CacheControlNotFoundHeader = "public, s-maxage=jitter(1200, 5)"
+	config.Find.CacheControlNotFoundHeader = "public, s-maxage={{jitter(1200, 1080)}}"
 
 	var cc cacheControls
 	err := cc.parse()
-	require.ErrorContains(t, err, `FIND_CACHE_CONTROL_NOT_FOUND_HEADER="public, s-maxage=jitter(1200, 5)": jitter(1200, 5): fraction must be a number from 0 to 1`)
+	require.ErrorContains(t, err, `FIND_CACHE_CONTROL_NOT_FOUND_HEADER="public, s-maxage={{jitter(1200, 1080)}}": {{jitter(1200, 1080)}}: min must be at most max`)
 }
 
 func TestWithCacheControl(t *testing.T) {
