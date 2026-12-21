@@ -477,3 +477,11 @@ func TestApplyFilters(t *testing.T) {
 	}
 
 }
+
+func TestGetFiltersNegativeWhitespaceAndBareBang(t *testing.T) {
+	r := &http.Request{URL: &url.URL{RawQuery: "filter-addrs=!,!%20ip4"}}
+	got, err := getFilters(r)
+	require.NoError(t, err)
+	require.NotNil(t, got.addrs)
+	require.Equal(t, []string{"ip4"}, got.addrs.exclude)
+}

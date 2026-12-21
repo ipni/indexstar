@@ -38,7 +38,9 @@ func parseSingleFilter(arg string, withNegative bool) *singleFilter {
 		entry = strings.ToLower(entry)
 
 		if withNegative && entry[0] == '!' {
-			f.exclude = append(f.exclude, entry[1:])
+			if excluded := strings.TrimSpace(entry[1:]); excluded != "" {
+				f.exclude = append(f.exclude, excluded)
+			}
 		} else if entry == unknownEntry {
 			f.includeUnknown = true
 		} else {
