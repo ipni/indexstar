@@ -77,6 +77,11 @@ func runApp(
 				Name:  providersBackendsArg,
 				Usage: "Backends to propagate providers requests to.",
 			},
+			&cli.StringSliceFlag{
+				Name: adStatusBackendsArg,
+				Usage: "Ingest API URLs of the indexers to ask for advertisement status. " +
+					"List only your own indexers that are also in --" + backendsArg + ", not third-party ones.",
+			},
 			&cli.BoolFlag{
 				Name:  translateNonStreamingArg,
 				Usage: "Whether to translate non-streaming JSON requests to streaming NDJSON requests before scattering to backends.",

@@ -25,6 +25,7 @@ const (
 	LabelProvider     = "provider"
 	LabelBackend      = "backend"
 	LabelIsStreaming  = "isStreaming"
+	LabelState        = "state"
 )
 
 // Error kinds
@@ -86,6 +87,21 @@ var (
 			Help: "Number of entries fetched from backends in find requests",
 		},
 		[]string{LabelBackend, LabelMethod, LabelIsStreaming, LabelErrKind},
+	)
+	AdStatusBackendLatency = promAuto.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Name:    "indexstar_ad_status_backend_latency_seconds",
+			Help:    "Time to respond to an advertisement status request by backend",
+			Buckets: responseLatencyBuckets,
+		},
+		[]string{LabelBackend, LabelErrKind},
+	)
+	AdStatusBackendStates = promAuto.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "indexstar_ad_status_backend_states_total",
+			Help: "Operation counter: advertisement states reported by each backend since the start, once per advertisement in every request; error when the backend rejected the CID, unavailable when it gave no answer",
+		},
+		[]string{LabelBackend, LabelState},
 	)
 	FindLoad = promAuto.NewCounterVec(
 		prometheus.CounterOpts{
@@ -215,6 +231,10 @@ func ReportFindBackendMetrics(
 			"unexpected_multihash",
 		).Add(float64(unexpectedMultihashCount))
 	}
+}
+
+func ReportAdStatusBackendLatency(backend string, errKind ErrKind, duration time.Duration) {
+	AdStatusBackendLatency.WithLabelValues(backend, errKind.string).Observe(duration.Seconds())
 }
 
 // WithMetrics creates an HTTP router for serving metric info

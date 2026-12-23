@@ -223,9 +223,7 @@ func (s *server) doFind(ctx context.Context, method, source string, reqURL *url.
 	var count int32
 	if err := sg.scatter(ctx, func(cctx context.Context, b Backend) (*sgResponse, error) {
 		// forward double hashed requests to double hashed backends only and regular requests to regular backends
-		_, isDhBackend := b.(dhBackend)
-		_, isProvidersBackend := b.(providersBackend)
-		if (encrypted != isDhBackend) || isProvidersBackend {
+		if !servesFind(b, encrypted) {
 			return nil, nil
 		}
 

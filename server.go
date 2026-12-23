@@ -33,6 +33,7 @@ const (
 	cascadeBackendsArg          = "cascadeBackends"
 	dhBackendsArg               = "dhBackends"
 	providersBackendsArg        = "providersBackends"
+	adStatusBackendsArg         = "adStatusBackends"
 	translateNonStreamingArg    = "translateNonStreaming"
 	detailedProvidersMetricsArg = "detailedProvidersMetrics"
 	homepageURLArg              = "homepageURL"
@@ -61,6 +62,12 @@ type server struct {
 	detailedProvidersMetrics bool
 }
 
+// findBackend is a regular backend, for find requests that are not double
+// hashed
+type findBackend struct {
+	Backend
+}
+
 // caskadeBackend is a marker for caskade backends
 type caskadeBackend struct {
 	Backend
@@ -72,6 +79,25 @@ type dhBackend struct {
 
 type providersBackend struct {
 	Backend
+}
+
+// adStatusBackend is the ingest API of an indexer, asked for advertisement
+// status only
+type adStatusBackend struct {
+	Backend
+}
+
+// servesFind reports whether find requests go to the backend: double hashed
+// ones if encrypted, regular ones otherwise.
+func servesFind(b Backend, encrypted bool) bool {
+	switch b.(type) {
+	case dhBackend:
+		return encrypted
+	case findBackend, caskadeBackend:
+		return !encrypted
+	default:
+		return false
+	}
 }
 
 func NewServer(c *cli.Context) (serverInterface, error) {
@@ -101,6 +127,7 @@ func NewServer(c *cli.Context) (serverInterface, error) {
 	cascadeServers := c.StringSlice(cascadeBackendsArg)
 	dhServers := c.StringSlice(dhBackendsArg)
 	providersServers := c.StringSlice(providersBackendsArg)
+	adStatusServers := c.StringSlice(adStatusBackendsArg)
 	pCounts := NewProviderMap(config.Server.TopProviderCardinality)
 
 	if len(servers) == 0 {
@@ -113,7 +140,7 @@ func NewServer(c *cli.Context) (serverInterface, error) {
 		}
 	}
 
-	backends, err := loadBackends(servers, cascadeServers, dhServers, providersServers)
+	backends, err := loadBackends(servers, cascadeServers, dhServers, providersServers, adStatusServers)
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +232,7 @@ func NewServer(c *cli.Context) (serverInterface, error) {
 	return &s, nil
 }
 
-func loadBackends(servers, cascadeServers, dhServers, providersServers []string) ([]Backend, error) {
+func loadBackends(servers, cascadeServers, dhServers, providersServers, adStatusServers []string) ([]Backend, error) {
 	newBackendFunc := func(s string) (Backend, error) {
 		return NewBackend(s, circuitbreaker.New(
 			circuitbreaker.WithFailOnContextCancel(false),
@@ -217,13 +244,13 @@ func loadBackends(servers, cascadeServers, dhServers, providersServers []string)
 			})), Matchers.Any)
 	}
 
-	backends := make([]Backend, 0, len(servers)+len(dhServers)+len(providersServers)+len(cascadeServers))
+	backends := make([]Backend, 0, len(servers)+len(dhServers)+len(providersServers)+len(adStatusServers)+len(cascadeServers))
 	for _, s := range servers {
 		b, err := newBackendFunc(s)
 		if err != nil {
 			return nil, fmt.Errorf("failed to instantiate backend: %w", err)
 		}
-		backends = append(backends, b)
+		backends = append(backends, findBackend{Backend: b})
 	}
 	for _, s := range dhServers {
 		b, err := newBackendFunc(s)
@@ -238,6 +265,13 @@ func loadBackends(servers, cascadeServers, dhServers, providersServers []string)
 			return nil, fmt.Errorf("failed to instantiate provider backend: %w", err)
 		}
 		backends = append(backends, providersBackend{Backend: b})
+	}
+	for _, s := range adStatusServers {
+		b, err := newBackendFunc(s)
+		if err != nil {
+			return nil, fmt.Errorf("failed to instantiate ad status backend: %w", err)
+		}
+		backends = append(backends, adStatusBackend{Backend: b})
 	}
 
 	for _, cs := range cascadeServers {
@@ -280,7 +314,8 @@ func (s *server) Reload(cctx *cli.Context) error {
 	b, err := loadBackends(surls,
 		cctx.StringSlice(cascadeBackendsArg),
 		cctx.StringSlice(dhBackendsArg),
-		cctx.StringSlice(providersBackendsArg))
+		cctx.StringSlice(providersBackendsArg),
+		cctx.StringSlice(adStatusBackendsArg))
 	if err != nil {
 		return err
 	}
@@ -322,6 +357,10 @@ func (s *server) Serve() <-chan error {
 	mux.HandleFunc("/metadata/", s.findMetadataSubtree)
 	mux.HandleFunc("/providers", s.providers)
 	mux.HandleFunc("/providers/", s.provider)
+	// The exact path is registered as well, because the mux would redirect a
+	// POST on it to the path with the slash, and clients follow with a GET.
+	mux.HandleFunc(adStatusPath, s.withAdStatusBackends(s.batchAdStatus))
+	mux.HandleFunc(adStatusPath+"/", s.withAdStatusBackends(s.getAdStatus))
 	mux.HandleFunc("/health", s.health)
 
 	ec := make(chan error)

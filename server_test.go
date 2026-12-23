@@ -89,7 +89,7 @@ func (s *serverTestSuite) startServer() {
 		cfgBase:               "",
 		listener:              s.srvListener,
 		metricsListener:       s.metricsListener,
-		backends:              []Backend{be},
+		backends:              []Backend{findBackend{Backend: be}},
 		translateNonStreaming: false,
 	}
 
@@ -912,4 +912,28 @@ func (s *serverTestSuite) TestMetricsServerEndpoints() {
 			require.Equal(t, dd.ExpectNoBody, len(body) == 0)
 		})
 	}
+}
+
+func TestServesFind(t *testing.T) {
+	backends, err := loadBackends(
+		[]string{"http://find.invalid"},
+		[]string{"http://cascade.invalid"},
+		[]string{"http://dh.invalid"},
+		[]string{"http://providers.invalid"},
+		[]string{"http://adstatus.invalid"},
+	)
+	require.NoError(t, err)
+	require.Len(t, backends, 5)
+
+	var regular, encrypted []string
+	for _, b := range backends {
+		if servesFind(b, false) {
+			regular = append(regular, b.URL().Host)
+		}
+		if servesFind(b, true) {
+			encrypted = append(encrypted, b.URL().Host)
+		}
+	}
+	require.ElementsMatch(t, []string{"find.invalid", "cascade.invalid"}, regular)
+	require.Equal(t, []string{"dh.invalid"}, encrypted)
 }
