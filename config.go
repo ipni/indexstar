@@ -19,8 +19,8 @@ const (
 	defaultPcacheRefreshInterval            = 30 * time.Second
 	defaultServerResultMaxWait              = 5 * time.Second
 	defaultServerResultStreamMaxWait        = 20 * time.Second
-	defaultServerMaxRequestBodySize  int64  = 8 << 10 // 8KiB
-	defaultServerCascadeLabels       string = ""      // 8KiB
+	defaultServerMaxRequestBodySize  int64  = 32 << 10 // 32KiB, above maxAdStatusBodySize
+	defaultServerCascadeLabels       string = ""       // 8KiB
 	defaultServerShutdownTimeout            = 40 * time.Second
 
 	defaultCircuitHalfOpenSuccesses = 10

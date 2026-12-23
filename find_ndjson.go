@@ -218,9 +218,7 @@ func (s *server) fetchUpstreamNDJsonResponses(
 	var totalResultsCount atomic.Int32
 	if err := sg.scatter(ctx, func(cctx context.Context, b Backend) (*any, error) {
 		// forward double hashed requests to double hashed backends only and regular requests to regular backends
-		_, isDhBackend := b.(dhBackend)
-		_, isProvidersBackend := b.(providersBackend)
-		if (encrypted != isDhBackend) || isProvidersBackend {
+		if !servesFind(b, encrypted) {
 			return nil, nil
 		}
 
